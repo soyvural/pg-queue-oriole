@@ -1,0 +1,24 @@
+x-postgres: &postgres
+  environment:
+    POSTGRES_PASSWORD: bench
+    POSTGRES_INITDB_ARGS: --locale=C
+  healthcheck:
+    test: ["CMD", "pg_isready", "-U", "postgres"]
+    interval: 1s
+    retries: 60
+  cpus: 4
+  mem_limit: 4g
+  shm_size: 1g
+
+services:
+  pg17-oriole:
+    <<: *postgres
+    image: orioledb/orioledb:latest-pg17
+    command: postgres -D /etc/postgresql -c shared_buffers=1GB -c orioledb.main_buffers=1GB
+    ports: ["55432:5432"]
+
+  pg19:
+    <<: *postgres
+    image: postgres:19
+    command: postgres -c shared_buffers=1GB -c max_wal_size=8GB
+    ports: ["55433:5432"]
