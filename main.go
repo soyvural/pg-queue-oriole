@@ -21,6 +21,7 @@ type config struct {
 	duration time.Duration
 	holdAt   time.Duration
 	holdFor  time.Duration
+	holdBusy bool
 	interval time.Duration
 	out      string
 }
@@ -34,6 +35,7 @@ func parseConfig() (config, error) {
 	flag.DurationVar(&c.duration, "duration", 70*time.Minute, "length of the run")
 	flag.DurationVar(&c.holdAt, "hold-at", 10*time.Minute, "when the long transaction starts")
 	flag.DurationVar(&c.holdFor, "hold-for", time.Hour, "how long the long transaction stays open")
+	flag.BoolVar(&c.holdBusy, "hold-busy", false, "hold the snapshot with one long-running query instead of an idle transaction")
 	flag.DurationVar(&c.interval, "interval", 5*time.Second, "sampling interval")
 	flag.StringVar(&c.out, "out", "results.csv", "CSV file for the samples")
 	flag.Parse()
@@ -79,7 +81,7 @@ func run(cfg config) error {
 	for range cfg.workers {
 		g.Go(func() error { return work(ctx, pool, &st) })
 	}
-	g.Go(func() error { return holdSnapshot(ctx, pool, cfg.holdAt, cfg.holdFor, &st) })
+	g.Go(func() error { return holdSnapshot(ctx, pool, cfg.holdAt, cfg.holdFor, cfg.holdBusy, &st) })
 	g.Go(func() error { return record(ctx, pool, cfg, &st, out) })
 	return g.Wait()
 }

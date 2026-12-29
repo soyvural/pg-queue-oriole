@@ -85,17 +85,25 @@ func work(ctx context.Context, pool *pgxpool.Pool, st *stats) error {
 			return ignoreCancel(ctx, fmt.Errorf("claim job: %w", err))
 		}
 		st.recordClaim(time.Since(began))
-		if _, err := pool.Exec(ctx, completeJob, id); err != nil {
+		st.noteClaimedID(id)
+		tag, err := pool.Exec(ctx, completeJob, id)
+		if err != nil {
 			return ignoreCancel(ctx, fmt.Errorf("complete job %d: %w", id, err))
+		}
+		if tag.RowsAffected() == 0 {
+			st.emptyDeletes.Add(1)
 		}
 		st.completed.Add(1)
 	}
 	return nil
 }
 
-func holdSnapshot(ctx context.Context, pool *pgxpool.Pool, at, hold time.Duration, st *stats) error {
+func holdSnapshot(ctx context.Context, pool *pgxpool.Pool, at, hold time.Duration, busy bool, st *stats) error {
 	if !pause(ctx, at) {
 		return nil
+	}
+	if busy {
+		return runLongQuery(ctx, pool, hold, st)
 	}
 	tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
@@ -108,6 +116,15 @@ func holdSnapshot(ctx context.Context, pool *pgxpool.Pool, at, hold time.Duratio
 	pause(ctx, hold)
 	st.holding.Store(false)
 	return tx.Rollback(context.WithoutCancel(ctx))
+}
+
+func runLongQuery(ctx context.Context, pool *pgxpool.Pool, hold time.Duration, st *stats) error {
+	st.holding.Store(true)
+	defer st.holding.Store(false)
+	if _, err := pool.Exec(ctx, "SELECT pg_sleep($1)", hold.Seconds()); err != nil {
+		return ignoreCancel(ctx, fmt.Errorf("run long query: %w", err))
+	}
+	return nil
 }
 
 func pause(ctx context.Context, d time.Duration) bool {

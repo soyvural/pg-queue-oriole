@@ -57,6 +57,23 @@ The CSVs, server versions and charts are in [`runs/2026-12-28`](runs/2026-12-28)
 
 ![OrioleDB undo kept for the open snapshot](runs/2026-12-28/undo.png)
 
+### A busy query instead of an idle transaction
+
+`-hold-busy` holds the snapshot with one running `SELECT pg_sleep(...)` instead of an idle
+transaction. These are 16-minute runs with a 12-minute hold. The data is in
+[`runs/2026-12-28-busy`](runs/2026-12-28-busy).
+
+- heap17: over minutes 7 to 12 of the hold, 273 jobs a second and a 16.0 ms median claim.
+  The idle transaction gave 267 jobs a second and 16.4 ms at the same point. The backlog
+  reached about 89,000 in both.
+- oriole17, five runs: four kept 500 jobs a second with a backlog of 10 at most. In the first
+  run (`oriole17-20261228T201631Z`), about 11 minutes into the hold, the tree grew to 531
+  pages and the workers completed 14,549 more jobs than were inserted, so some jobs were
+  claimed more than once. The four later runs count repeated claims (`repeat_claims`,
+  `empty_deletes`) and saw none. I don't know the cause yet.
+- The laptop slept after the hold in `oriole17-20261228T212222Z`, so only its hold window is
+  usable.
+
 What this does not show:
 
 - One run per arm, on a laptop. The numbers will move on other hardware.

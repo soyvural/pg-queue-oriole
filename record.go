@@ -31,7 +31,7 @@ var header = []string{
 	"elapsed_s", "holding", "enqueued", "completed", "backlog",
 	"claims", "claim_p50_ms", "claim_p99_ms", "claim_max_ms", "empty_polls",
 	"table_bytes", "index_bytes", "undo_retained_bytes", "tree_pages", "dead_tuples", "xmin_age", "stats_ms",
-	"wall_unix",
+	"wall_unix", "repeat_claims", "empty_deletes",
 }
 
 type stats struct {
@@ -40,8 +40,25 @@ type stats struct {
 	emptyPolls atomic.Int64
 	holding    atomic.Bool
 
+	repeatClaims atomic.Int64
+	emptyDeletes atomic.Int64
+
 	mu     sync.Mutex
 	claims []time.Duration
+	seen   map[int64]struct{}
+}
+
+func (s *stats) noteClaimedID(id int64) {
+	s.mu.Lock()
+	_, again := s.seen[id]
+	if s.seen == nil {
+		s.seen = make(map[int64]struct{})
+	}
+	s.seen[id] = struct{}{}
+	s.mu.Unlock()
+	if again && s.repeatClaims.Add(1) <= 5 {
+		log.Printf("job %d claimed a second time", id)
+	}
 }
 
 func (s *stats) recordClaim(d time.Duration) {
@@ -92,8 +109,8 @@ func record(ctx context.Context, pool *pgxpool.Pool, cfg config, st *stats, out 
 			return err
 		}
 		w.Flush()
-		log.Printf("t=%ss hold=%s backlog=%s claims=%s p99=%sms table=%s index=%s undo=%s pages=%s dead=%s stats=%sms",
-			row[0], row[1], row[4], row[5], row[7], row[10], row[11], row[12], row[13], row[14], row[16])
+		log.Printf("t=%ss hold=%s backlog=%s claims=%s p99=%sms table=%s index=%s undo=%s pages=%s dead=%s stats=%sms repeats=%s empty_deletes=%s",
+			row[0], row[1], row[4], row[5], row[7], row[10], row[11], row[12], row[13], row[14], row[16], row[18], row[19])
 	}
 }
 
@@ -127,7 +144,7 @@ func sampleRow(elapsed time.Duration, st *stats, db dbStats) []string {
 		itoa(st.emptyPolls.Swap(0)),
 		itoa(db.tableBytes), itoa(db.indexBytes), itoa(db.undoRetained), itoa(db.treePages),
 		itoa(db.deadTuples), itoa(db.xminAge), ms(db.took),
-		itoa(time.Now().Unix()),
+		itoa(time.Now().Unix()), itoa(st.repeatClaims.Load()), itoa(st.emptyDeletes.Load()),
 	}
 }
 
